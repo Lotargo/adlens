@@ -246,6 +246,23 @@ test('Chromium filters pages and player frames, and supports picking, undo and s
     await hidden(target, '#manual-target');
     assert.deepEqual(await worker.evaluate(async () =>
       (await chrome.storage.local.get('manual:picker.test'))['manual:picker.test']), ['#manual-target']);
+
+    await target.goto('chrome://extensions/');
+    await openPanel();
+    const restrictedAction = await worker.evaluate(async () => {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      return {
+        title: await chrome.action.getTitle({ tabId: tab.id }),
+        popups: await chrome.runtime.getContexts({ contextTypes: ['POPUP'] })
+      };
+    });
+    assert.deepEqual(restrictedAction, {
+      title: 'AdLens. Откройте веб-сайт, чтобы настроить блокировку.',
+      popups: []
+    });
+    await target.goto('http://publisher.test:' + port + '/');
+    await openPanel();
+    await visible(target, '#adlens-page-panel');
   } finally {
     await context?.close();
     server.close();

@@ -41,16 +41,24 @@ function loadPanelAssets() {
 }
 
 async function openFallback(tab) {
+  const current = await chrome.tabs.get(tab.id);
+  if (!current.active || !hostname(current.url)) return;
   await chrome.action.setPopup({ tabId: tab.id, popup: 'popup.html' });
   try {
-    await chrome.action.openPopup({ windowId: tab.windowId });
+    await chrome.action.openPopup({ windowId: current.windowId });
   } finally {
     await chrome.action.setPopup({ tabId: tab.id, popup: '' }).catch(() => {});
   }
 }
 
-async function togglePanel(tab) {
-  if (!hostname(tab.url)) return openFallback(tab);
+async function togglePanel(clickedTab) {
+  const tab = await chrome.tabs.get(clickedTab.id);
+  if (!tab.active) return;
+  if (!hostname(tab.url)) {
+    await chrome.action.setTitle({ tabId: tab.id, title: 'AdLens. Откройте веб-сайт, чтобы настроить блокировку.' });
+    return;
+  }
+  await chrome.action.setTitle({ tabId: tab.id, title: 'AdLens' });
 
   try {
     const message = { type: 'toggle-page-panel', assets: await loadPanelAssets() };
