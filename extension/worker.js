@@ -123,6 +123,25 @@ async function publishSettings(host, config) {
       Object.hasOwn(config, 'detector') ? undefined : { frameId: 0 })));
 }
 
+async function startPicker(tabId, host) {
+  if (await pauseRule(host)) throw new Error('Включите блокировку на этом сайте, чтобы выбрать блок.');
+  const pick = (target) => chrome.tabs.sendMessage(tabId, { type: 'pick-element', host }, target)
+    .catch(() => false);
+  if (await pick({ frameId: 0 })) return;
+
+  try {
+    const [frame] = await chrome.scripting.executeScript({
+      target: { tabId },
+      files: ['detector.js', 'content.js'],
+      injectImmediately: true
+    });
+    if (await pick({ documentId: frame.documentId })) return;
+  } catch {
+    // Chrome can forbid scripting on some pages or close the tab during setup.
+  }
+  throw new Error('Не удалось запустить выбор блока на этой странице.');
+}
+
 async function changeManual(host, selector, remove) {
   if (typeof selector !== 'string' || selector.length < 1 || selector.length > 1200) {
     throw new Error('Не удалось сохранить правило для элемента.');
@@ -183,6 +202,7 @@ async function onRequest(message, sender) {
   const host = hostname(tab.url);
   if (!host || host !== message.host) throw new Error('Адрес вкладки изменился.');
   if (message.type === 'site-state') return state(host);
+  if (message.type === 'start-picker') return startPicker(tab.id, host);
 
   return serialize(async () => {
     if (message.type === 'toggle-pause') {

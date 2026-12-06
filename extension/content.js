@@ -1,4 +1,7 @@
 (() => {
+  if (globalThis.adLensContentInstalled) return;
+  globalThis.adLensContentInstalled = true;
+
   const embedded = window.top !== window;
   const playerParts = 'video, audio, canvas, iframe, button, input, select, textarea, '
     + '[role="button"], [role="slider"], [role="menu"], [contenteditable]:not([contenteditable="false"])';
@@ -262,7 +265,10 @@
   chrome.runtime.onMessage.addListener((message, sender, respond) => {
     if (sender.id !== chrome.runtime.id) return;
     if (!embedded && message.type === 'page-status') respond(config ? { counts: status() } : null);
-    if (!embedded && message.type === 'pick-element') respond(beginPicker());
+    if (!embedded && message.type === 'pick-element' && message.host === location.hostname) {
+      void initialized.then(() => respond(beginPicker()));
+      return true;
+    }
     if (message.type === 'refresh-settings') {
       if (embedded && !Object.hasOwn(message.config, 'detector')) return;
       const update = embedded ? { detector: message.config.detector } : message.config;
@@ -299,5 +305,5 @@
     }
   }
 
-  void initialize();
+  const initialized = initialize();
 })();

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { cp, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -81,6 +81,11 @@ test('Chromium filters pages and player frames, and supports picking, undo and s
       recursive: true,
       filter: (path) => basename(path) !== '_metadata'
     });
+    const manifestPath = join(installed, 'manifest.json');
+    const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+    // Simulate a tab that was already open when AdLens was enabled.
+    manifest.content_scripts[0].exclude_matches.push('*://picker.test/*');
+    await writeFile(manifestPath, JSON.stringify(manifest));
     context = await chromium.launchPersistentContext(join(temp, 'profile'), {
       channel: 'chromium',
       headless: true,
@@ -88,7 +93,7 @@ test('Chromium filters pages and player frames, and supports picking, undo and s
         '--disable-extensions-except=' + installed,
         '--load-extension=' + installed,
         '--no-proxy-server',
-        '--host-resolver-rules=MAP publisher.test 127.0.0.1, MAP child.publisher.test 127.0.0.1, MAP kodikplayer.com 127.0.0.1, MAP aniboom.one 127.0.0.1, MAP popads.net 127.0.0.1, MAP adfox.ru 127.0.0.1, MAP * ~NOTFOUND'
+        '--host-resolver-rules=MAP publisher.test 127.0.0.1, MAP child.publisher.test 127.0.0.1, MAP picker.test 127.0.0.1, MAP kodikplayer.com 127.0.0.1, MAP aniboom.one 127.0.0.1, MAP popads.net 127.0.0.1, MAP adfox.ru 127.0.0.1, MAP * ~NOTFOUND'
       ]
     });
     const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
@@ -148,7 +153,7 @@ test('Chromium filters pages and player frames, and supports picking, undo and s
     let popup = await openPopup();
     const viewport = popup.viewportSize();
     await popup.setViewportSize({ width: 66, height: viewport.height });
-    assert.equal((await popup.locator('.popup-shell').boundingBox()).width, 360,
+    assert.equal((await popup.locator('body').boundingBox()).width, 360,
       'the panel supplies its own width when Chrome starts with a narrow viewport');
     await popup.setViewportSize(viewport);
     assert.match(await popup.locator('#counts').innerText(), /Маркировка и рекламная ссылка/);
@@ -196,6 +201,16 @@ test('Chromium filters pages and player frames, and supports picking, undo and s
     assert.equal(requests.filter((path) => path === '/ad.png').length, allowed);
     await hidden(target, '#cosmetic');
     for (const player of players) await hidden(player, '#frame-ad');
+
+    await target.goto('http://picker.test:' + port + '/');
+    assert.equal(await target.locator('html').getAttribute('data-adlens-active'), null);
+    popup = await openPopup();
+    await popup.locator('#pick').click();
+    await target.locator('html[data-adlens-picking]').waitFor({ state: 'attached' });
+    await target.locator('#manual-target').click();
+    await hidden(target, '#manual-target');
+    assert.deepEqual(await worker.evaluate(async () =>
+      (await chrome.storage.local.get('manual:picker.test'))['manual:picker.test']), ['#manual-target']);
   } finally {
     await context?.close();
     server.close();

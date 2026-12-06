@@ -16,14 +16,6 @@ async function request(type, fields = {}) {
   return response.data;
 }
 
-async function page(type) {
-  try {
-    return await chrome.tabs.sendMessage(tab.id, { type }, { frameId: 0 });
-  } catch {
-    return null;
-  }
-}
-
 function showMessage(message, error = false) {
   ui.message.classList.toggle('error', error);
   ui.message.textContent = message;
@@ -31,7 +23,8 @@ function showMessage(message, error = false) {
 }
 
 async function showCounts() {
-  const result = await page('page-status');
+  const result = await chrome.tabs.sendMessage(tab.id, { type: 'page-status' }, { frameId: 0 })
+    .catch(() => null);
   const rows = [];
   for (const [reason, count] of Object.entries(result?.counts || {})) {
     if (!count) continue;
@@ -44,7 +37,6 @@ async function showCounts() {
     rows.push(row);
   }
   ui.counts.replaceChildren(...rows);
-  return Boolean(result);
 }
 
 function showRules(selectors) {
@@ -90,22 +82,18 @@ async function initialize() {
     ui.host.textContent = host;
 
     const state = await request('site-state');
-    const ready = await showCounts();
+    await showCounts();
     ui['site-status'].textContent = state.paused ? 'Пауза' : 'Блокировка включена';
     ui['site-detail'].textContent = state.paused
       ? 'Исключение для этого сайта' : 'Счётчик запросов на значке';
     ui.pause.textContent = state.paused ? 'Включить' : 'Пауза';
     ui.detector.checked = state.detector;
     ui.detector.disabled = state.paused;
-    ui.pick.disabled = state.paused || !ready;
+    ui.pick.disabled = state.paused;
     ui.panel.toggleAttribute('data-paused', state.paused);
     ui.panel.hidden = false;
     showRules(state.selectors);
-    if (!state.paused && !ready) {
-      showMessage('Перезагрузите страницу, чтобы включить фильтрацию блоков.');
-    } else {
-      showMessage('');
-    }
+    showMessage('');
 
     ui.pause.addEventListener('click', () => perform(ui.pause, async () => {
       await request('toggle-pause', { paused: !state.paused });
@@ -122,7 +110,7 @@ async function initialize() {
       await showCounts();
     }));
     ui.pick.addEventListener('click', () => perform(ui.pick, async () => {
-      if (!await page('pick-element')) throw new Error('Перезагрузите страницу и повторите выбор.');
+      await request('start-picker');
       window.close();
     }));
     if (!state.paused) timer = setInterval(showCounts, 500);

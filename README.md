@@ -14,7 +14,7 @@
 
 ## Установка
 
-1. Скачай [**AdLens-v0.1.1.zip**](https://github.com/Lotargo/adlens/releases/download/v0.1.1/AdLens-v0.1.1.zip) и распакуй архив.
+1. Скачай [**AdLens-v0.1.2.zip**](https://github.com/Lotargo/adlens/releases/download/v0.1.2/AdLens-v0.1.2.zip) и распакуй архив.
 2. Открой `chrome://extensions`, включи режим разработчика и нажми «Загрузить распакованное расширение».
 3. Выбери папку с `manifest.json` и обнови открытые страницы.
 
