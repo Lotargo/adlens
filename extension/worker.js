@@ -1,0 +1,210 @@
+const dnr = chrome.declarativeNetRequest;
+const pausedPriority = 2000000000;
+let operations = Promise.resolve();
+let cosmetics;
+
+function serialize(task) {
+  const result = operations.then(task);
+  operations = result.catch(() => {});
+  return result;
+}
+
+function hostname(value) {
+  try {
+    const url = new URL(value);
+    if (url.protocol === 'https:' || url.protocol === 'http:') return url.hostname;
+  } catch {
+    // Chrome also has tabs that do not represent web documents.
+  }
+  return null;
+}
+
+function pausePattern(host) {
+  return '^https?://' + host.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?::[0-9]+)?/';
+}
+
+async function pauseRule(host) {
+  const rules = await dnr.getDynamicRules();
+  return rules.find((rule) => rule.priority === pausedPriority
+    && rule.condition.regexFilter === pausePattern(host));
+}
+
+async function setPaused(host, paused) {
+  const rules = await dnr.getDynamicRules();
+  const pattern = pausePattern(host);
+  const existing = rules.find((rule) => rule.priority === pausedPriority
+    && rule.condition.regexFilter === pattern);
+  if (Boolean(existing) === paused) return;
+  if (existing) {
+    await dnr.updateDynamicRules({ removeRuleIds: [existing.id] });
+    return;
+  }
+
+  const used = new Set(rules.map(({ id }) => id));
+  let id = 1;
+  while (used.has(id)) id++;
+  await dnr.updateDynamicRules({
+    addRules: [{
+      id,
+      priority: pausedPriority,
+      action: { type: 'allowAllRequests' },
+      condition: { regexFilter: pattern, resourceTypes: ['main_frame'] }
+    }]
+  });
+}
+
+function manualKey(host) { return 'manual:' + host; }
+function detectorKey(host) { return 'detector:' + host; }
+
+async function state(host) {
+  const [paused, items] = await Promise.all([
+    pauseRule(host),
+    chrome.storage.local.get([manualKey(host), detectorKey(host)])
+  ]);
+  return {
+    paused: Boolean(paused),
+    detector: items[detectorKey(host)] !== false,
+    selectors: items[manualKey(host)] || []
+  };
+}
+
+function cosmeticIndex() {
+  cosmetics ??= fetch(chrome.runtime.getURL('rules/cosmetic.json')).then((response) => {
+    if (!response.ok) throw new Error('Не удалось прочитать косметические фильтры.');
+    return response.json();
+  }).catch((error) => {
+    cosmetics = undefined;
+    throw error;
+  });
+  return cosmetics;
+}
+
+function styleTarget(sender) {
+  return sender.documentId
+    ? { tabId: sender.tab.id, documentIds: [sender.documentId] }
+    : { tabId: sender.tab.id, frameIds: [sender.frameId] };
+}
+
+async function insertCosmetics(host, sender) {
+  const entries = await cosmeticIndex();
+  const selected = new Set();
+  const exceptions = new Set();
+  const parts = host.replace(/\.$/, '').split('.');
+  const domains = new Set(parts.map((_, offset) => parts.slice(offset).join('.')));
+
+  function collect(items) {
+    for (const [exception, selector, exclude] of items) {
+      if (!exclude.some((domain) => domains.has(domain))) {
+        (exception ? exceptions : selected).add(selector);
+      }
+    }
+  }
+
+  collect(entries.generic);
+  for (const domain of domains) {
+    if (Object.hasOwn(entries.domains, domain)) collect(entries.domains[domain]);
+  }
+  for (const selector of exceptions) selected.delete(selector);
+
+  // The attribute lets the page turn cosmetic filtering on after startup.
+  const gate = ':where(html[data-adlens-active]) ';
+  const css = [...selected].map((selector) => gate + ':is(' + selector
+    + '){display:none!important}').join('\n');
+
+  if (css) {
+    await chrome.scripting.insertCSS({ css, target: styleTarget(sender), origin: 'USER' });
+  }
+}
+
+async function publishSettings(host, config) {
+  const tabs = await chrome.tabs.query({});
+  await Promise.allSettled(tabs.filter((tab) => hostname(tab.url) === host).map((tab) =>
+    chrome.tabs.sendMessage(tab.id, { type: 'refresh-settings', config },
+      Object.hasOwn(config, 'detector') ? undefined : { frameId: 0 })));
+}
+
+async function changeManual(host, selector, remove) {
+  if (typeof selector !== 'string' || selector.length < 1 || selector.length > 1200) {
+    throw new Error('Не удалось сохранить правило для элемента.');
+  }
+
+  const key = manualKey(host);
+  const saved = (await chrome.storage.local.get(key))[key] || [];
+  const updated = remove ? saved.filter((rule) => rule !== selector)
+    : [...new Set([...saved, selector])];
+  if (updated.length > 128) throw new Error('Удалите одно из существующих правил этого сайта.');
+  await chrome.storage.local.set({ [key]: updated });
+  await publishSettings(host, { selectors: updated });
+  return updated;
+}
+
+function initialize() {
+  void dnr.setExtensionActionOptions({ displayActionCountAsBadgeText: true });
+  void chrome.action.setBadgeBackgroundColor({ color: '#854638' });
+  void chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
+}
+
+chrome.runtime.onInstalled.addListener(initialize);
+chrome.runtime.onStartup.addListener(initialize);
+
+async function onRequest(message, sender) {
+  if (sender.tab && message.type === 'initialize-page') {
+    const host = hostname(sender.url);
+    const embedded = sender.frameId !== 0;
+    const site = embedded ? hostname(sender.tab.url) : host;
+    if (!host || !site) throw new Error('Страница недоступна.');
+
+    const config = await state(site);
+    if (!config.paused) {
+      try {
+        const styles = chrome.scripting.insertCSS({
+          files: ['content.css'], target: styleTarget(sender), origin: 'USER'
+        });
+        if (embedded) await styles;
+        else await Promise.all([styles, insertCosmetics(host, sender)]);
+      } catch (error) {
+        console.warn('AdLens: косметические фильтры', error);
+      }
+    }
+    return embedded ? { ...config, selectors: [] } : config;
+  }
+
+  if (sender.tab && sender.frameId === 0 && message.type === 'save-selector') {
+    const host = hostname(sender.url);
+    if (!host) throw new Error('Страница недоступна.');
+    return serialize(() => changeManual(host, message.selector, false));
+  }
+
+  if (sender.url !== chrome.runtime.getURL('popup.html')) {
+    throw new Error('Команда недоступна в этой вкладке.');
+  }
+
+  const tab = await chrome.tabs.get(message.tabId);
+  const host = hostname(tab.url);
+  if (!host || host !== message.host) throw new Error('Адрес вкладки изменился.');
+  if (message.type === 'site-state') return state(host);
+
+  return serialize(async () => {
+    if (message.type === 'toggle-pause') {
+      await setPaused(host, message.paused === true);
+      await chrome.tabs.reload(tab.id);
+    } else if (message.type === 'set-detector') {
+      const detector = message.enabled === true;
+      await chrome.storage.local.set({ [detectorKey(host)]: detector });
+      await publishSettings(host, { detector });
+    } else if (message.type === 'delete-selector') {
+      return changeManual(host, message.selector, true);
+    } else {
+      throw new Error('Неизвестная команда.');
+    }
+    return null;
+  });
+}
+
+chrome.runtime.onMessage.addListener((message, sender, respond) => {
+  onRequest(message, sender).then(
+    (data) => respond({ data }),
+    (error) => respond({ error: error.message })
+  );
+  return true;
+});

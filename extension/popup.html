@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="popup.css">
+  <script type="module" src="popup.js"></script>
+  <title>AdLens</title>
+</head>
+<body>
+  <div class="popup-shell">
+    <header>
+      <img src="icon-48.png" width="36" height="36" alt="">
+      <div><h1>AdLens</h1><p id="host">Текущая вкладка</p></div>
+    </header>
+    <p id="message" role="status">Проверяю вкладку…</p>
+    <main id="panel" hidden>
+      <section class="primary">
+        <div class="site-copy"><h2 id="site-status"></h2><p id="site-detail"></p></div>
+        <button id="pause" type="button"></button>
+      </section>
+      <section class="detector">
+        <label class="control"><span>Нативная реклама</span><input id="detector" type="checkbox" role="switch"></label>
+        <dl id="counts"></dl>
+      </section>
+      <button id="pick" class="pick" type="button">Выбрать блок на странице</button>
+      <details id="manual" hidden>
+        <summary>Правила для сайта <span id="rule-count"></span></summary>
+        <ul id="rules"></ul>
+      </details>
+    </main>
+  </div>
+</body>
+</html>

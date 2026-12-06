@@ -1,0 +1,18 @@
+{
+  "version": "5.0.20261130004406",
+  "sourceUrl": "https://registry.npmjs.org/@adguard/dnr-rulesets/-/dnr-rulesets-5.0.20261130004406.tgz",
+  "networkRules": 16945,
+  "cosmeticEntries": 88035,
+  "inputs": [
+    {
+      "title": "AdGuard Russian filter",
+      "version": "2.1.9.87",
+      "networkRules": 6252
+    },
+    {
+      "title": "AdGuard Base filter",
+      "version": "2.5.8.8",
+      "networkRules": 75898
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "name": "adlens",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local Manifest V3 ad blocker",
+  "license": "UNLICENSED",
+  "type": "module",
+  "scripts": {
+    "build:filters": "node tools/build-filters.mjs",
+    "test": "node --test tests/browser.test.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.65.2",
+    "postcss-selector-parser": "7.2.1"
+  }
+}

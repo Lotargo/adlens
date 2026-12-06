@@ -1,0 +1,31 @@
+:root[data-adlens-active] [data-adlens-hidden] {
+  display: none !important;
+}
+
+[data-adlens-target] {
+  outline: 2px solid #ffac88 !important;
+  outline-offset: -2px !important;
+  cursor: crosshair !important;
+}
+
+[data-adlens-picking],
+[data-adlens-picking] * {
+  cursor: crosshair !important;
+}
+
+:root[data-adlens-picker-note]::after {
+  content: attr(data-adlens-picker-note) !important;
+  position: fixed !important;
+  z-index: 2147483647 !important;
+  bottom: 20px !important;
+  left: 50% !important;
+  transform: translateX(-50%) !important;
+  padding: 11px 16px !important;
+  border-radius: 9px !important;
+  background: #211918 !important;
+  border: 1px solid #ffac88 !important;
+  color: #f4f2ed !important;
+  font: 14px/1.35 system-ui, sans-serif !important;
+  white-space: nowrap !important;
+  pointer-events: none !important;
+}
