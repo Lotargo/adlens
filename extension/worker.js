@@ -2,6 +2,7 @@ const dnr = chrome.declarativeNetRequest;
 const pausedPriority = 2000000000;
 let operations = Promise.resolve();
 let cosmetics;
+let panelAssets;
 
 function serialize(task) {
   const result = operations.then(task);
@@ -18,6 +19,62 @@ function hostname(value) {
   }
   return null;
 }
+
+function loadPanelAssets() {
+  const load = (file) => fetch(chrome.runtime.getURL(file));
+  const text = async (file) => (await load(file)).text();
+  const base64 = async (file) => btoa(String.fromCharCode(...new Uint8Array(await (await load(file)).arrayBuffer())));
+  panelAssets ??= Promise.all([
+    text('popup.html'),
+    text('popup.css'),
+    base64('fonts/golos-text-latin.woff2'),
+    base64('fonts/golos-text-cyrillic.woff2'),
+    base64('icon-48.png')
+  ]).then(([html, css, latin, cyrillic, icon]) => ({
+    html: html.slice(html.indexOf('<body>') + 6, html.indexOf('</body>')).replace(' src="icon-48.png"', ''),
+    css, latin, cyrillic, icon
+  })).catch((error) => {
+    panelAssets = undefined;
+    throw error;
+  });
+  return panelAssets;
+}
+
+async function openFallback(tab) {
+  await chrome.action.setPopup({ tabId: tab.id, popup: 'popup.html' });
+  try {
+    await chrome.action.openPopup({ windowId: tab.windowId });
+  } finally {
+    await chrome.action.setPopup({ tabId: tab.id, popup: '' }).catch(() => {});
+  }
+}
+
+async function togglePanel(tab) {
+  if (!hostname(tab.url)) return openFallback(tab);
+
+  try {
+    const message = { type: 'toggle-page-panel', assets: await loadPanelAssets() };
+    const send = () => chrome.tabs.sendMessage(tab.id, message, { frameId: 0 }).catch(() => null);
+    let response = await send();
+    if (!response) {
+      await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        files: ['detector.js', 'content.js', 'panel.js', 'page-panel.js'],
+        injectImmediately: true
+      });
+      response = await send();
+    }
+    if (response?.ok) return;
+    throw new Error(response?.error || 'Панель не ответила.');
+  } catch (error) {
+    console.warn('AdLens: панель на странице', error);
+    await openFallback(tab);
+  }
+}
+
+chrome.action.onClicked.addListener((tab) => {
+  void serialize(() => togglePanel(tab)).catch((error) => console.warn('AdLens: панель', error));
+});
 
 function pausePattern(host) {
   return '^https?://' + host.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?::[0-9]+)?/';
@@ -194,15 +251,17 @@ async function onRequest(message, sender) {
     return serialize(() => changeManual(host, message.selector, false));
   }
 
-  if (sender.url !== chrome.runtime.getURL('popup.html')) {
+  const pageHost = sender.tab && sender.frameId === 0 && hostname(sender.url);
+  if (!pageHost && sender.url !== chrome.runtime.getURL('popup.html')) {
     throw new Error('Команда недоступна в этой вкладке.');
   }
 
-  const tab = await chrome.tabs.get(message.tabId);
+  const tab = await chrome.tabs.get(pageHost ? sender.tab.id : message.tabId);
   const host = hostname(tab.url);
-  if (!host || host !== message.host) throw new Error('Адрес вкладки изменился.');
+  if (!host || host !== (pageHost || message.host)) throw new Error('Адрес вкладки изменился.');
   if (message.type === 'site-state') return state(host);
-  if (message.type === 'start-picker') return startPicker(tab.id, host);
+  // An open popup from v0.1.2 can still send this command after an update.
+  if (!pageHost && message.type === 'start-picker') return startPicker(tab.id, host);
 
   return serialize(async () => {
     if (message.type === 'toggle-pause') {

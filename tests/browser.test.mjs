@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 
@@ -86,6 +87,7 @@ test('Chromium filters pages and player frames, and supports picking, undo and s
     // Simulate a tab that was already open when AdLens was enabled.
     manifest.content_scripts[0].exclude_matches.push('*://picker.test/*');
     await writeFile(manifestPath, JSON.stringify(manifest));
+    await appendFile(join(installed, 'worker.js'), '\nglobalThis.togglePanelForTest = togglePanel;\n');
     context = await chromium.launchPersistentContext(join(temp, 'profile'), {
       channel: 'chromium',
       headless: true,
@@ -204,8 +206,41 @@ test('Chromium filters pages and player frames, and supports picking, undo and s
 
     await target.goto('http://picker.test:' + port + '/');
     assert.equal(await target.locator('html').getAttribute('data-adlens-active'), null);
-    popup = await openPopup();
-    await popup.locator('#pick').click();
+    const openPanel = () => worker.evaluate(async () => {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      await togglePanelForTest(tab);
+    });
+    await openPanel();
+    await visible(target, '#adlens-page-panel');
+    const [viewportWidth, panelRight] = await target.locator('#adlens-page-panel').evaluate((host) =>
+      [innerWidth, host.getBoundingClientRect().right]);
+    assert.equal(viewportWidth - panelRight, 12, 'the panel floats over the top-right of the site');
+    await openPanel();
+    await hidden(target, '#adlens-page-panel');
+    await openPanel();
+    const getPickButton = () => worker.evaluate(async () => {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      const [frame] = await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        func: () => {
+          const host = document.querySelector('#adlens-page-panel');
+          const root = chrome.dom.openOrClosedShadowRoot(host);
+          const button = root.querySelector('#pick');
+          if (root.querySelector('#panel').hidden || button.disabled) return null;
+          const bounds = button.getBoundingClientRect();
+          return { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+        }
+      });
+      return frame.result;
+    });
+    let button;
+    for (let attempt = 0; attempt < 50 && !button; attempt++) {
+      button = await getPickButton();
+      if (!button) await delay(50);
+    }
+    assert.ok(button, 'the picker became available in the floating panel');
+    await target.mouse.click(button.x, button.y);
+    await hidden(target, '#adlens-page-panel');
     await target.locator('html[data-adlens-picking]').waitFor({ state: 'attached' });
     await target.locator('#manual-target').click();
     await hidden(target, '#manual-target');

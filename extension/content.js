@@ -306,4 +306,13 @@
   }
 
   const initialized = initialize();
+  if (!embedded) {
+    globalThis.adLensPage = {
+      status,
+      async pick() {
+        await initialized;
+        if (!beginPicker()) throw new Error('Не удалось запустить выбор блока на этой странице.');
+      }
+    };
+  }
 })();

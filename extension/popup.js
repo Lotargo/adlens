@@ -1,123 +1,45 @@
-const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map((node) => [node.id, node]));
-const reasons = {
-  slot: 'Разметка рекламных слотов',
-  'paid-link': 'Маркировка и рекламная ссылка',
-  'ad-markup': 'Маркировка и рекламный контейнер',
-  manual: 'Правила для сайта'
-};
-
-let tab;
-let host;
-let timer;
-
-async function request(type, fields = {}) {
-  const response = await chrome.runtime.sendMessage({ type, tabId: tab.id, host, ...fields });
-  if (!response || response.error) throw new Error(response?.error || 'Нет ответа AdLens.');
-  return response.data;
-}
-
-function showMessage(message, error = false) {
-  ui.message.classList.toggle('error', error);
-  ui.message.textContent = message;
-  ui.message.hidden = !message;
-}
-
-async function showCounts() {
-  const result = await chrome.tabs.sendMessage(tab.id, { type: 'page-status' }, { frameId: 0 })
-    .catch(() => null);
-  const rows = [];
-  for (const [reason, count] of Object.entries(result?.counts || {})) {
-    if (!count) continue;
-    const row = document.createElement('div');
-    const label = document.createElement('dt');
-    const value = document.createElement('dd');
-    label.textContent = reasons[reason];
-    value.textContent = count;
-    row.append(label, value);
-    rows.push(row);
-  }
-  ui.counts.replaceChildren(...rows);
-}
-
-function showRules(selectors) {
-  ui.manual.hidden = !selectors.length;
-  ui['rule-count'].textContent = selectors.length;
-  ui.rules.replaceChildren(...selectors.map((selector) => {
-    const row = document.createElement('li');
-    const code = document.createElement('code');
-    const remove = document.createElement('button');
-    code.textContent = selector;
-    remove.type = 'button';
-    remove.textContent = 'Удалить';
-    remove.addEventListener('click', () => perform(remove, async () => {
-      showRules(await request('delete-selector', { selector }));
-      await showCounts();
-    }));
-    row.append(code, remove);
-    return row;
-  }));
-}
-
-async function perform(control, task) {
-  control.disabled = true;
-  showMessage('');
-  try {
-    await task();
-  } catch (error) {
-    showMessage(error.message, true);
-  } finally {
-    control.disabled = false;
-  }
-}
+import './panel.js';
 
 async function initialize() {
-  try {
-    [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    const url = tab?.url && new URL(tab.url);
-    if (!url || !['https:', 'http:'].includes(url.protocol)) {
-      showMessage('Откройте веб-сайт, чтобы настроить блокировку.');
-      return;
-    }
-    host = url.hostname;
-    ui.host.textContent = host;
-
-    const state = await request('site-state');
-    await showCounts();
-    ui['site-status'].textContent = state.paused ? 'Пауза' : 'Блокировка включена';
-    ui['site-detail'].textContent = state.paused
-      ? 'Исключение для этого сайта' : 'Счётчик запросов на значке';
-    ui.pause.textContent = state.paused ? 'Включить' : 'Пауза';
-    ui.detector.checked = state.detector;
-    ui.detector.disabled = state.paused;
-    ui.pick.disabled = state.paused;
-    ui.panel.toggleAttribute('data-paused', state.paused);
-    ui.panel.hidden = false;
-    showRules(state.selectors);
-    showMessage('');
-
-    ui.pause.addEventListener('click', () => perform(ui.pause, async () => {
-      await request('toggle-pause', { paused: !state.paused });
-      window.close();
-    }));
-    ui.detector.addEventListener('change', () => perform(ui.detector, async () => {
-      try {
-        await request('set-detector', { enabled: ui.detector.checked });
-        state.detector = ui.detector.checked;
-      } catch (error) {
-        ui.detector.checked = state.detector;
-        throw error;
-      }
-      await showCounts();
-    }));
-    ui.pick.addEventListener('click', () => perform(ui.pick, async () => {
-      await request('start-picker');
-      window.close();
-    }));
-    if (!state.paused) timer = setInterval(showCounts, 500);
-  } catch (error) {
-    showMessage(error.message, true);
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  const url = tab?.url && new URL(tab.url);
+  if (!url || !['https:', 'http:'].includes(url.protocol)) {
+    document.querySelector('#message').textContent = 'Откройте веб-сайт, чтобы настроить блокировку.';
+    return;
   }
+
+  const host = url.hostname;
+  const send = (type, target = { frameId: 0 }) =>
+    chrome.tabs.sendMessage(tab.id, { type, host }, target).catch(() => null);
+  const dispose = mountAdLensPanel(document, {
+    host,
+    async request(type, fields) {
+      const response = await chrome.runtime.sendMessage({ type, tabId: tab.id, host, ...fields });
+      if (!response || response.error) throw new Error(response?.error || 'Нет ответа AdLens.');
+      return response.data;
+    },
+    getCounts: () => send('page-status'),
+    async pick() {
+      if (await send('pick-element')) return;
+      try {
+        const [frame] = await chrome.scripting.executeScript({
+          target: { tabId: tab.id },
+          files: ['detector.js', 'content.js'],
+          injectImmediately: true
+        });
+        if (await send('pick-element', { documentId: frame.documentId })) return;
+      } catch {
+        // Chrome may forbid scripting on some pages.
+      }
+      throw new Error('Не удалось запустить выбор блока на этой странице.');
+    },
+    close: () => window.close()
+  });
+  window.addEventListener('pagehide', dispose, { once: true });
 }
 
-window.addEventListener('pagehide', () => clearInterval(timer));
-void initialize();
+void initialize().catch((error) => {
+  const message = document.querySelector('#message');
+  message.classList.add('error');
+  message.textContent = error.message;
+});
