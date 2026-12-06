@@ -20,4 +20,10 @@
 
 Нужен Chrome 128 или новее. Если клонируешь репозиторий, загрузи папку `extension`.
 
-Сетевые списки [AdGuard Base и Russian](https://github.com/AdguardTeam/tsurlfilter/tree/master/packages/dnr-rulesets) включают [EasyList](https://easylist.to/). [Лицензия списков](extension/rules/LICENSE) · [Исходный снимок](extension/rules/sources.json).
+## Лицензия
+
+Код AdLens распространяется по [Apache License 2.0](LICENSE).
+
+Списки AdGuard Base и Russian включают правила EasyList и распространяются по GPLv3. [AdGuard](https://github.com/AdguardTeam/tsurlfilter/tree/master/packages/dnr-rulesets) · [EasyList](https://easylist.to/) · [Текст GPLv3](extension/rules/LICENSE) · [Исходный снимок](extension/rules/sources.json).
+
+Шрифт Golos Text распространяется по [SIL Open Font License 1.1](extension/fonts/OFL-Golos-Text.txt).
