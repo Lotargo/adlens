@@ -146,6 +146,11 @@ test('Chromium filters pages and player frames, and supports picking, undo and s
     }
 
     let popup = await openPopup();
+    const viewport = popup.viewportSize();
+    await popup.setViewportSize({ width: 66, height: viewport.height });
+    assert.equal((await popup.locator('.popup-shell').boundingBox()).width, 360,
+      'the panel supplies its own width when Chrome starts with a narrow viewport');
+    await popup.setViewportSize(viewport);
     assert.match(await popup.locator('#counts').innerText(), /Маркировка и рекламная ссылка/);
     await popup.locator('#detector').uncheck();
     await visible(target, '#native');
