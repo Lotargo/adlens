@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "AdLens",
   "description": "Сетевой блокировщик с локальным распознаванием рекламных карточек.",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "minimum_chrome_version": "128",
   "permissions": ["declarativeNetRequest", "scripting", "storage"],
   "host_permissions": ["http://*/*", "https://*/*"],
